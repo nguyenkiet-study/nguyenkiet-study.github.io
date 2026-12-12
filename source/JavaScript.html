@@ -738,7 +738,7 @@ var voicePrimed = false;
 function primeVoice() {
   if (voicePrimed || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
   voicePrimed = true;
-  try { var u = new SpeechSynthesisUtterance(' '); u.volume = 0; keepUtter.push(u); speechSynthesis.speak(u); } catch (e) {}
+  try { var u = new SpeechSynthesisUtterance(' '), v = pickVoices()[0]; u.lang = v ? v.lang : 'en-US'; if (v) u.voice = v; u.volume = 0; keepUtter.push(u); speechSynthesis.speak(u); } catch (e) {}
 }
 /* iPhone voice: the silent switch mutes it and a web page cannot read that switch, so the first sound of each lesson shows a reminder.
    armVoiceNote() is called when a lesson starts; the next sound shows the note once. Changing screens disarms it. */
@@ -766,7 +766,8 @@ function voiceScore(v) {
   if (/google/i.test(n)) sc += 30;
   if (/premium|enhanced|siri/i.test(n)) sc += 25;
   if (/samantha|daniel|karen|serena|aria|jenny|guy|libby|sonia|ryan|moira|emma|brian|andrew|ava/i.test(n)) sc += 15;
-  if (/espeak|compact|novelty|bad news|bahh|bells|boing|cellos|zarvox|whisper|trinoids|albert|fred|junior|ralph|organ|hysterical|good news|bubbles|deranged|superstar/i.test(n)) sc -= 100;
+  if (/espeak|compact|novelty|bad news|bahh|bells|boing|cellos|zarvox|whisper|trinoids|albert|fred|junior|ralph|organ|hysterical|good news|bubbles|deranged|superstar|jester|wobble|kathy/i.test(n.replace(/com\.apple\.voice\.compact/i, ''))) sc -= 100;   // "compact" in an Apple id is the normal built-in voice (Samantha)
+  if (/eloquence/i.test(n)) sc -= 60;                          // iPhone's old robotic set (Eddy, Flo, Grandma…)
   if (v.localService === false) sc += 5;
   return sc;
 }
@@ -801,13 +802,16 @@ function speakLines(lines, rate, onEnd, onFail, cast) {
   stopSpeech();
   try { speechSynthesis.resume(); } catch (e) {}
   var voices = pickVoices(), chunks = speechChunks(lines), i = 0, cancelled = false, gen = speakGen, started = false, watch = 0;
-  var second = voices.length > 1 ? voices[1] : null;
-  var choose = !IOS || !!state.settings.voiceName;           // on iPhone the system voice for the language is the safe one
+  // The voice is always named. With only u.lang set, an iPhone in Vietnamese read English sentences with its Vietnamese voice (12/12/2026).
+  var second, choose = true, waits = 0;
+  function setSecond() { second = voices.length > 1 && (!IOS || voiceScore(voices[1]) > 0) ? voices[1] : null; }   // on iPhone the next voice may be a joke voice
+  setSecond();
   function alive() { return !cancelled && gen === speakGen; }
   function fail() { if (!alive()) return; cancelled = true; clearTimeout(watch); try { speechSynthesis.cancel(); } catch (e) {} onFail(); }
   function next() {
     if (!alive()) return;
     if (i >= chunks.length) { if (onEnd) onEnd(); return; }
+    if (!voices.length && waits < 5) { waits++; return setTimeout(function () { voices = pickVoices(); setSecond(); next(); }, 100); }   // the list can be empty just after the page opens
     var c = chunks[i++], u = new SpeechSynthesisUtterance(c.t);
     u.lang = state.settings.accent === 'uk' ? 'en-GB' : 'en-US'; u.rate = rate;
     var v = c.s && second ? second : voices[0]; if (v && choose) u.voice = v;
@@ -1871,7 +1875,7 @@ function renderSettings() {
   $('#settings-root').innerHTML = '<article class="card" style="max-width:720px"><div class="card-head"><h2>Preferences</h2></div>' +
     row('reminder', 'Daily reminder', 'A nudge at your usual practice time.') + row('tapVoice', 'Read tiles aloud', 'When you tap a word tile, Kelvin says the word. Uses the voice built into your browser, so it is instant and free.') + row('quickWords', 'Word reminders', 'A popup with today\'s words when you open Kelvin, then a reminder in the corner now and then. Never during an exercise.') + row('reduceMotion', 'Reduce motion', 'Turn off animations across the app.') +
     '<div class="set-row"><div><div class="t">Listening voice</div><div class="s">Accent used for audio played in your browser.</div></div><select class="input" id="set-accent" style="width:160px"><option value="us"' + (s.accent === 'us' ? ' selected' : '') + '>American</option><option value="uk"' + (s.accent === 'uk' ? ' selected' : '') + '>British</option></select></div>' +
-    '<div class="set-row"><div><div class="t">' + ic('i-wave', 'ic-sm') + 'Voice quality</div><div class="s">The natural AI voice sounds like a real person. It needs a connection and falls back to your browser voice if it is busy.' + (IS_IOS ? ' On iPhone the natural voice is always used, because the browser voice goes quiet when the silent switch is on.' : '') + '</div></div><select class="input" id="set-vmode" style="width:160px"><option value="ai"' + (s.voiceMode !== 'browser' ? ' selected' : '') + '>Natural AI voice</option><option value="browser"' + (s.voiceMode === 'browser' ? ' selected' : '') + '>Browser voice</option></select></div>' +
+    '<div class="set-row"><div><div class="t">' + ic('i-wave', 'ic-sm') + 'Voice quality</div><div class="s">The natural AI voice sounds like a real person. It needs a connection and falls back to your browser voice if it is busy.' + (IS_IOS ? ' On iPhone, Kelvin uses the iPhone voice so the microphone keeps working. Turn silent mode off to hear it.' : '') + '</div></div><select class="input" id="set-vmode" style="width:160px"><option value="ai"' + (s.voiceMode !== 'browser' ? ' selected' : '') + '>Natural AI voice</option><option value="browser"' + (s.voiceMode === 'browser' ? ' selected' : '') + '>Browser voice</option></select></div>' +
     '<div class="set-row"><div><div class="t">Browser voice</div><div class="s">Used for single words and when the AI voice is off. Edge and Chrome have the best ones.</div></div><div style="display:flex;gap:8px;align-items:center"><select class="input" id="set-vname" style="width:200px"><option value="">Best available</option>' + englishVoices().map(function (v) { return '<option value="' + esc(v.voiceURI) + '"' + (s.voiceName === v.voiceURI ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select><button class="btn" data-action="voice-test">Test</button></div></div>' +
     '<div class="set-row"><div><div class="t">Weekly goal</div><div class="s">Minutes of practice per week.</div></div><select class="input" id="set-goal" style="width:160px">' + [60, 100, 150, 200, 300].map(function (m) { return '<option value="' + m + '"' + (s.weeklyGoal === m ? ' selected' : '') + '>' + m + ' minutes</option>'; }).join('') + '</select></div></article>' +
     '<article class="card mt" style="max-width:720px"><div class="card-head"><h2>' + ic('i-cards', 'ic-sm') + 'Words</h2></div>' +

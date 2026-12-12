@@ -300,6 +300,17 @@ textarea.input{height:auto;min-height:150px;padding:12px 14px;resize:vertical;li
 .opt.right{border-color:var(--success);background:#E9F8F5} .opt.right .k{background:var(--success);color:#fff}
 .opt.wrong{border-color:var(--error);background:#FDEFF4} .opt.wrong .k{background:var(--error);color:#fff}
 .opt[disabled]{cursor:default}
+/* saving a word from an answer option */
+.opt-sv{display:grid;grid-template-columns:minmax(0,1fr) 44px;gap:6px;align-items:center}
+.opt-sv>.gx-opt{width:100%}
+.opt-sv .opt-bm{width:44px;height:44px;cursor:pointer}
+.opt-sv .opt-bm[aria-expanded=true]{background:var(--wash);color:var(--primary-d)}
+.opt-sv .opt-bm.saved{background:#E9F8F5;color:#0E7C70;cursor:default}
+.opt-pick{grid-column:1/-1;padding:12px;border-radius:14px;background:var(--line-2);margin-bottom:4px}
+.opt-ws{display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 12px}
+.opt-ws button{min-height:40px;padding:0 10px;border:1.5px solid var(--line);border-radius:10px;background:#fff;color:var(--text);font:500 15px var(--font);cursor:pointer;touch-action:manipulation}
+.opt-ws button[aria-pressed=true]{border-color:var(--primary);background:var(--wash);color:var(--primary-d)}
+.opt-ws button.saved{border-color:var(--success);color:#0E7C70}
 .explain{display:none;margin-top:8px;font-size:13.5px;color:var(--muted);padding:10px 12px;background:var(--bg);border-radius:10px}
 .explain.show{display:block}
 .player{display:flex;align-items:center;gap:16px;padding:14px 16px;border:1px solid var(--line);border-radius:18px;background:var(--gradient-soft-blue)}
@@ -4298,7 +4309,8 @@ function mcq() {
   }
   h += '<div class="q" style="margin-top:16px"><div class="qt cap">' + esc(q.stem) + '</div><div class="opts">' + q.options.map(function (o, i) {
     var cls = fb ? (i === fb.key ? ' right' : (i === fb.choice ? ' wrong' : '')) : '';
-    return '<button class="opt' + cls + '" data-action="pr-pick" data-o="' + i + '" aria-pressed="' + (!fb && P.sel === i) + '"' + (fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o) + '</span></button>';
+    var b = '<button class="opt' + cls + '" data-action="pr-pick" data-o="' + i + '" aria-pressed="' + (!fb && P.sel === i) + '"' + (fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o) + '</span></button>';
+    return fb ? K.optSave(b, o, { q: q.stem, ok: i === fb.key }) : b;
   }).join('') + '</div></div>';
   if (fb) {
     if (listening) h += '<div class="passage mt cap"><b>Script:</b> ' + esc(q.audioText) + '</div><div class="tiny muted" style="margin-top:8px">Select a word or phrase to save it for Words.</div>';
@@ -4950,7 +4962,8 @@ function drawRun() {
 function optsHtml(s, r) {
   return s.opts.map(function (o, i) {
     var cls = r.fb ? (o.ok ? ' right' : (r.fb.sel === i ? ' wrong' : '')) : '';
-    return '<button class="opt' + cls + '" data-action="wd-pick" data-i="' + i + '" ' + (r.fb ? 'disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+    var b = '<button class="opt' + cls + '" data-action="wd-pick" data-i="' + i + '" ' + (r.fb ? 'disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+    return r.fb ? optSave(b, o.t, { ok: o.ok }) : b;
   }).join('');
 }
 /* The hints already taken, and the button for the next one. */
@@ -5271,18 +5284,71 @@ document.addEventListener('selectionchange', function () {
     if (info) { capInfo = info; capShow(info); } else if (!capPress) capHide();
   }, 160);
 });
-function capSave() {
-  var info = capInfo; if (!info || !LIVE) return;
-  capPress = false;
-  K.Api.call('saveWord', { text: info.text, context: info.context, skill: info.skill }).then(function (r) {
+function saveText(info) {
+  return K.Api.call('saveWord', { text: info.text, context: info.context, skill: info.skill }).then(function (r) {
     K.toast(r.already ? '“' + info.text + '” is already saved.' : 'Saved “' + info.text + '”. It will show up in Words.');
     if (r.id && W.recent.indexOf(r.id) < 0) W.recent.push(r.id);
     if (!r.already) { W.t = null; W.sv = null; K.loadOverview(true); }
-  }).catch(function (e) { K.toast((e && e.message) || 'Could not save that word.'); });
+    return true;
+  }).catch(function (e) { K.toast((e && e.message) || 'Could not save that word.'); return false; });
+}
+function capSave() {
+  var info = capInfo; if (!info || !LIVE) return;
+  capPress = false;
+  saveText(info);
   try { window.getSelection().removeAllRanges(); } catch (e) {}
   capHide();
 }
 document.addEventListener('pointerup', function () { setTimeout(function () { capPress = false; }, 400); });
+
+/* ---------- saving words from the answer options (A, B, C, D) ---------- */
+/* Options are buttons, so their text cannot be selected. Once a question is answered, each option gets a bookmark button.
+   A short option (up to 4 words) is saved in one tap. A longer one opens its words: tap one word, or words next to each other for a phrase.
+   o.q: the question, o.ok: this is the right option, o.strict: a wrong option may be wrong English, so it is never kept as an example. */
+function optSave(btn, text, o) {
+  text = String(text || '').replace(/\s+/g, ' ').trim(); o = o || {};
+  if (!LIVE || !/[A-Za-z]{2}/.test(text)) return btn;
+  var one = capClean(text), ctx = '', q = String(o.q || '');
+  if (/_{2,}/.test(q)) ctx = o.ok ? q.replace(/_{2,}/, function () { return text; }) : '';
+  else if (text.split(' ').length > 4 && (o.ok || !o.strict)) ctx = text;
+  return '<div class="opt-sv">' + btn + '<button type="button" class="iconbtn opt-bm" data-action="' + (one ? 'opt-save' : 'opt-words') + '" data-t="' + esc(one || text) + '" data-c="' + esc(ctx) + '"' +
+    (one ? '' : ' aria-expanded="false"') + ' aria-label="' + esc(one ? 'Save “' + one + '” to Words' : 'Choose a word to save to Words') + '" title="Save to Words">' + ic('i-bookmark', 'ic-sm') + '</button></div>';
+}
+function optMark(b) { b.classList.add('saved'); b.innerHTML = ic('i-check', 'ic-sm'); }
+function optSaveOne(el) {
+  el.disabled = true;
+  saveText({ text: el.dataset.t, context: el.dataset.c, skill: K.state.view }).then(function (ok) { if (ok) optMark(el); else el.disabled = false; });
+}
+function optWords(el) {
+  var row = el.closest('.opt-sv'), open = row.querySelector('.opt-pick');
+  if (open) { open.remove(); el.setAttribute('aria-expanded', 'false'); return; }
+  el.setAttribute('aria-expanded', 'true');
+  row.insertAdjacentHTML('beforeend', '<div class="opt-pick"><div class="tiny muted">Tap a word. Tap the words next to it to save a phrase.</div><div class="opt-ws">' +
+    el.dataset.t.split(' ').map(function (w, i) { return '<button type="button" data-action="opt-word" data-i="' + i + '" aria-pressed="false">' + esc(w) + '</button>'; }).join('') +
+    '</div><button type="button" class="btn btn-soft btn-sm opt-go" data-action="opt-go" disabled>' + ic('i-bookmark', 'ic-sm') + '<span>Save to Words</span></button></div>');
+}
+function optText(list) { return capClean(list.map(function (b) { return b.textContent; }).join(' ')); }
+function optWord(el) {
+  var box = el.closest('.opt-pick'), all = [].slice.call(box.querySelectorAll('.opt-ws button')), i = all.indexOf(el);
+  var on = all.map(function (b, k) { return b.getAttribute('aria-pressed') === 'true' ? k : -1; }).filter(function (k) { return k > -1; });
+  var a = on.length ? on[0] : -1, z = on.length ? on[on.length - 1] : -1, next;
+  if (on.indexOf(i) > -1) next = i === a ? on.slice(1) : i === z ? on.slice(0, -1) : [i];   // an end word is taken off; a middle word starts again
+  else if (on.length && on.length < 4 && (i === a - 1 || i === z + 1)) { next = i < a ? [i].concat(on) : on.concat([i]); if (!optText(next.map(function (k) { return all[k]; })) && optText([el])) next = [i]; }   // no phrase across a comma
+  else next = [i];
+  all.forEach(function (b, k) { b.setAttribute('aria-pressed', String(next.indexOf(k) > -1)); });
+  var t = optText(next.map(function (k) { return all[k]; })), go = box.querySelector('.opt-go');
+  go.disabled = !t; go.dataset.t = t; go.querySelector('span').textContent = t ? 'Save “' + t + '”' : 'Save to Words';
+}
+function optGo(el) {
+  var box = el.closest('.opt-pick'), bm = box.parentElement.querySelector('.opt-bm'), t = el.dataset.t; if (!t) return;
+  el.disabled = true;
+  saveText({ text: t, context: bm.dataset.c, skill: K.state.view }).then(function (ok) {
+    if (!ok) { el.disabled = false; return; }
+    [].forEach.call(box.querySelectorAll('.opt-ws button[aria-pressed=true]'), function (b) { b.classList.add('saved'); b.setAttribute('aria-pressed', 'false'); });
+    el.dataset.t = ''; el.querySelector('span').textContent = 'Save to Words';
+  });
+}
+K.optSave = optSave;
 
 
 
@@ -5380,7 +5446,7 @@ K.register('words', { title: 'Words', render: function () { if (W.stale) { W.sta
 K.setDash(function () { dashCard(); dashStudy(); });
 K.setHub(hubCard);
 K.actions({
-  'cap-save': capSave,
+  'cap-save': capSave, 'opt-save': optSaveOne, 'opt-words': optWords, 'opt-word': optWord, 'opt-go': optGo,
   'wd-start': function () { startToday(); },
   'wd-review': function () { if (W.stale) { W.stale = false; return moreReview(); } startReview(); },
   'wd-learn': function () { if (W.stale) { W.stale = false; return moreRound(); } startRound(); },
@@ -5627,7 +5693,8 @@ function lnDraw() {
   if (r.round === 1) {
     body = prompt + '<div class="opts" style="margin-top:14px">' + r.opts.map(function (o, i) {
       var cls = r.fb ? (o.ok ? ' right' : (r.fb.sel === i ? ' wrong' : '')) : '';
-      return '<button class="opt' + cls + '" data-action="st-ln-pick" data-i="' + i + '"' + (r.fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+      var b = '<button class="opt' + cls + '" data-action="st-ln-pick" data-i="' + i + '"' + (r.fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+      return r.fb ? K.optSave(b, o.t, { ok: o.ok }) : b;
     }).join('') + '</div>';
   } else {
     body = prompt + '<p class="small muted" style="margin-top:6px">' + esc(c.w[0]) + ' ' + new Array(c.w.length).join('_ ').trim() + ' (' + c.w.length + ' letters)</p>' +
@@ -6065,7 +6132,8 @@ function mcqHtml(s) {
   var h = '<div class="gx-title">Fill in the blank</div>' + stage('mcq', '<span class="gx-say">' + gapSentence(s) + '</span>') +
     '<div class="gx-opts">' + s.opts.map(function (o, i) {
       var cls = s.done ? (o.ok ? ' right' : s.sel === i ? ' wrong' : ' dim') : (s.sel === i ? ' sel' : '');
-      return '<button class="gx-opt' + cls + '" data-action="gr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      var b = '<button class="gx-opt' + cls + '" data-action="gr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      return s.done ? K.optSave(b, o.t, { q: s.q, ok: o.ok, strict: true }) : b;
     }).join('') + '</div>';
   if (!s.done) return h + footBtn('gr-mcq-check', 'Check', s.sel === undefined);
   var right = s.opts.filter(function (o) { return o.ok; })[0];
@@ -7770,7 +7838,8 @@ function qHtml(e) {
   if (e.type === 'mcq' || e.type === 'tf' || e.type === 'who') {
     h += '<div class="qt cap">' + (e.type === 'who' ? '“' + esc(e.quote) + '”' : esc(e.q)) + '</div><div class="gx-opts">' + e.options.map(function (o, k) {
       var cls = r ? (k === r.key ? ' right' : k === r.answer ? ' wrong' : ' dim') : '';
-      return '<button class="gx-opt' + cls + '" data-action="cv-pick" data-q="' + e.i + '" data-k="' + k + '"' + (r ? ' disabled' : '') + '>' + (e.type === 'who' ? face(k, true) : '') + esc(o) + '</button>';
+      var b = '<button class="gx-opt' + cls + '" data-action="cv-pick" data-q="' + e.i + '" data-k="' + k + '"' + (r ? ' disabled' : '') + '>' + (e.type === 'who' ? face(k, true) : '') + esc(o) + '</button>';
+      return r && e.type === 'mcq' ? K.optSave(b, o, { q: e.q, ok: k === r.key }) : b;
     }).join('') + '</div>';
   } else if (e.type === 'order') {
     var pos = C.order[e.i] || [];
@@ -8041,7 +8110,8 @@ function stepHtml(s) {
       : '<span class="gx-say">' + (s.pos ? '<span class="pill sm">' + esc(s.pos) + '</span> ' : '') + esc(s.def) + '</span>' + (s.vi && s.showVi ? '<div class="small muted">' + esc(s.vi) + '</div>' : (s.vi ? '<button class="linkbtn tiny" data-action="dr-vi">Show Vietnamese</button>' : ''));
     h += stage(s.t, bub) + '<div class="gx-opts">' + s.opts.map(function (o, i) {
       var cls = s.done ? (o.ok ? ' right' : s.sel === i ? ' wrong' : ' dim') : (s.sel === i ? ' sel' : '');
-      return '<button class="gx-opt' + cls + '" data-action="dr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      var b = '<button class="gx-opt' + cls + '" data-action="dr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      return s.done ? K.optSave(b, o.t, { q: s.q, ok: o.ok, strict: true }) : b;
     }).join('') + '</div>';
     if (!s.done) return h + foot('dr-pickcheck', 'Check', s.sel === undefined);
     var right = s.opts.filter(function (o) { return o.ok; })[0];

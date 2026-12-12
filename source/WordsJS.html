@@ -476,7 +476,8 @@ function drawRun() {
 function optsHtml(s, r) {
   return s.opts.map(function (o, i) {
     var cls = r.fb ? (o.ok ? ' right' : (r.fb.sel === i ? ' wrong' : '')) : '';
-    return '<button class="opt' + cls + '" data-action="wd-pick" data-i="' + i + '" ' + (r.fb ? 'disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+    var b = '<button class="opt' + cls + '" data-action="wd-pick" data-i="' + i + '" ' + (r.fb ? 'disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+    return r.fb ? optSave(b, o.t, { ok: o.ok }) : b;
   }).join('');
 }
 /* The hints already taken, and the button for the next one. */
@@ -797,18 +798,71 @@ document.addEventListener('selectionchange', function () {
     if (info) { capInfo = info; capShow(info); } else if (!capPress) capHide();
   }, 160);
 });
-function capSave() {
-  var info = capInfo; if (!info || !LIVE) return;
-  capPress = false;
-  K.Api.call('saveWord', { text: info.text, context: info.context, skill: info.skill }).then(function (r) {
+function saveText(info) {
+  return K.Api.call('saveWord', { text: info.text, context: info.context, skill: info.skill }).then(function (r) {
     K.toast(r.already ? '“' + info.text + '” is already saved.' : 'Saved “' + info.text + '”. It will show up in Words.');
     if (r.id && W.recent.indexOf(r.id) < 0) W.recent.push(r.id);
     if (!r.already) { W.t = null; W.sv = null; K.loadOverview(true); }
-  }).catch(function (e) { K.toast((e && e.message) || 'Could not save that word.'); });
+    return true;
+  }).catch(function (e) { K.toast((e && e.message) || 'Could not save that word.'); return false; });
+}
+function capSave() {
+  var info = capInfo; if (!info || !LIVE) return;
+  capPress = false;
+  saveText(info);
   try { window.getSelection().removeAllRanges(); } catch (e) {}
   capHide();
 }
 document.addEventListener('pointerup', function () { setTimeout(function () { capPress = false; }, 400); });
+
+/* ---------- saving words from the answer options (A, B, C, D) ---------- */
+/* Options are buttons, so their text cannot be selected. Once a question is answered, each option gets a bookmark button.
+   A short option (up to 4 words) is saved in one tap. A longer one opens its words: tap one word, or words next to each other for a phrase.
+   o.q: the question, o.ok: this is the right option, o.strict: a wrong option may be wrong English, so it is never kept as an example. */
+function optSave(btn, text, o) {
+  text = String(text || '').replace(/\s+/g, ' ').trim(); o = o || {};
+  if (!LIVE || !/[A-Za-z]{2}/.test(text)) return btn;
+  var one = capClean(text), ctx = '', q = String(o.q || '');
+  if (/_{2,}/.test(q)) ctx = o.ok ? q.replace(/_{2,}/, function () { return text; }) : '';
+  else if (text.split(' ').length > 4 && (o.ok || !o.strict)) ctx = text;
+  return '<div class="opt-sv">' + btn + '<button type="button" class="iconbtn opt-bm" data-action="' + (one ? 'opt-save' : 'opt-words') + '" data-t="' + esc(one || text) + '" data-c="' + esc(ctx) + '"' +
+    (one ? '' : ' aria-expanded="false"') + ' aria-label="' + esc(one ? 'Save “' + one + '” to Words' : 'Choose a word to save to Words') + '" title="Save to Words">' + ic('i-bookmark', 'ic-sm') + '</button></div>';
+}
+function optMark(b) { b.classList.add('saved'); b.innerHTML = ic('i-check', 'ic-sm'); }
+function optSaveOne(el) {
+  el.disabled = true;
+  saveText({ text: el.dataset.t, context: el.dataset.c, skill: K.state.view }).then(function (ok) { if (ok) optMark(el); else el.disabled = false; });
+}
+function optWords(el) {
+  var row = el.closest('.opt-sv'), open = row.querySelector('.opt-pick');
+  if (open) { open.remove(); el.setAttribute('aria-expanded', 'false'); return; }
+  el.setAttribute('aria-expanded', 'true');
+  row.insertAdjacentHTML('beforeend', '<div class="opt-pick"><div class="tiny muted">Tap a word. Tap the words next to it to save a phrase.</div><div class="opt-ws">' +
+    el.dataset.t.split(' ').map(function (w, i) { return '<button type="button" data-action="opt-word" data-i="' + i + '" aria-pressed="false">' + esc(w) + '</button>'; }).join('') +
+    '</div><button type="button" class="btn btn-soft btn-sm opt-go" data-action="opt-go" disabled>' + ic('i-bookmark', 'ic-sm') + '<span>Save to Words</span></button></div>');
+}
+function optText(list) { return capClean(list.map(function (b) { return b.textContent; }).join(' ')); }
+function optWord(el) {
+  var box = el.closest('.opt-pick'), all = [].slice.call(box.querySelectorAll('.opt-ws button')), i = all.indexOf(el);
+  var on = all.map(function (b, k) { return b.getAttribute('aria-pressed') === 'true' ? k : -1; }).filter(function (k) { return k > -1; });
+  var a = on.length ? on[0] : -1, z = on.length ? on[on.length - 1] : -1, next;
+  if (on.indexOf(i) > -1) next = i === a ? on.slice(1) : i === z ? on.slice(0, -1) : [i];   // an end word is taken off; a middle word starts again
+  else if (on.length && on.length < 4 && (i === a - 1 || i === z + 1)) { next = i < a ? [i].concat(on) : on.concat([i]); if (!optText(next.map(function (k) { return all[k]; })) && optText([el])) next = [i]; }   // no phrase across a comma
+  else next = [i];
+  all.forEach(function (b, k) { b.setAttribute('aria-pressed', String(next.indexOf(k) > -1)); });
+  var t = optText(next.map(function (k) { return all[k]; })), go = box.querySelector('.opt-go');
+  go.disabled = !t; go.dataset.t = t; go.querySelector('span').textContent = t ? 'Save “' + t + '”' : 'Save to Words';
+}
+function optGo(el) {
+  var box = el.closest('.opt-pick'), bm = box.parentElement.querySelector('.opt-bm'), t = el.dataset.t; if (!t) return;
+  el.disabled = true;
+  saveText({ text: t, context: bm.dataset.c, skill: K.state.view }).then(function (ok) {
+    if (!ok) { el.disabled = false; return; }
+    [].forEach.call(box.querySelectorAll('.opt-ws button[aria-pressed=true]'), function (b) { b.classList.add('saved'); b.setAttribute('aria-pressed', 'false'); });
+    el.dataset.t = ''; el.querySelector('span').textContent = 'Save to Words';
+  });
+}
+K.optSave = optSave;
 
 
 
@@ -906,7 +960,7 @@ K.register('words', { title: 'Words', render: function () { if (W.stale) { W.sta
 K.setDash(function () { dashCard(); dashStudy(); });
 K.setHub(hubCard);
 K.actions({
-  'cap-save': capSave,
+  'cap-save': capSave, 'opt-save': optSaveOne, 'opt-words': optWords, 'opt-word': optWord, 'opt-go': optGo,
   'wd-start': function () { startToday(); },
   'wd-review': function () { if (W.stale) { W.stale = false; return moreReview(); } startReview(); },
   'wd-learn': function () { if (W.stale) { W.stale = false; return moreRound(); } startRound(); },

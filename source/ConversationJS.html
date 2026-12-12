@@ -230,7 +230,8 @@ function qHtml(e) {
   if (e.type === 'mcq' || e.type === 'tf' || e.type === 'who') {
     h += '<div class="qt cap">' + (e.type === 'who' ? '“' + esc(e.quote) + '”' : esc(e.q)) + '</div><div class="gx-opts">' + e.options.map(function (o, k) {
       var cls = r ? (k === r.key ? ' right' : k === r.answer ? ' wrong' : ' dim') : '';
-      return '<button class="gx-opt' + cls + '" data-action="cv-pick" data-q="' + e.i + '" data-k="' + k + '"' + (r ? ' disabled' : '') + '>' + (e.type === 'who' ? face(k, true) : '') + esc(o) + '</button>';
+      var b = '<button class="gx-opt' + cls + '" data-action="cv-pick" data-q="' + e.i + '" data-k="' + k + '"' + (r ? ' disabled' : '') + '>' + (e.type === 'who' ? face(k, true) : '') + esc(o) + '</button>';
+      return r && e.type === 'mcq' ? K.optSave(b, o, { q: e.q, ok: k === r.key }) : b;
     }).join('') + '</div>';
   } else if (e.type === 'order') {
     var pos = C.order[e.i] || [];

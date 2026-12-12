@@ -186,7 +186,8 @@ function lnDraw() {
   if (r.round === 1) {
     body = prompt + '<div class="opts" style="margin-top:14px">' + r.opts.map(function (o, i) {
       var cls = r.fb ? (o.ok ? ' right' : (r.fb.sel === i ? ' wrong' : '')) : '';
-      return '<button class="opt' + cls + '" data-action="st-ln-pick" data-i="' + i + '"' + (r.fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+      var b = '<button class="opt' + cls + '" data-action="st-ln-pick" data-i="' + i + '"' + (r.fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o.t) + '</span></button>';
+      return r.fb ? K.optSave(b, o.t, { ok: o.ok }) : b;
     }).join('') + '</div>';
   } else {
     body = prompt + '<p class="small muted" style="margin-top:6px">' + esc(c.w[0]) + ' ' + new Array(c.w.length).join('_ ').trim() + ' (' + c.w.length + ' letters)</p>' +

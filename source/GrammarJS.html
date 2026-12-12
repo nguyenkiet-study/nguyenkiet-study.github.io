@@ -228,7 +228,8 @@ function mcqHtml(s) {
   var h = '<div class="gx-title">Fill in the blank</div>' + stage('mcq', '<span class="gx-say">' + gapSentence(s) + '</span>') +
     '<div class="gx-opts">' + s.opts.map(function (o, i) {
       var cls = s.done ? (o.ok ? ' right' : s.sel === i ? ' wrong' : ' dim') : (s.sel === i ? ' sel' : '');
-      return '<button class="gx-opt' + cls + '" data-action="gr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      var b = '<button class="gx-opt' + cls + '" data-action="gr-pick" data-i="' + i + '"' + (s.done ? ' disabled' : '') + '>' + esc(o.t) + '</button>';
+      return s.done ? K.optSave(b, o.t, { q: s.q, ok: o.ok, strict: true }) : b;
     }).join('') + '</div>';
   if (!s.done) return h + footBtn('gr-mcq-check', 'Check', s.sel === undefined);
   var right = s.opts.filter(function (o) { return o.ok; })[0];

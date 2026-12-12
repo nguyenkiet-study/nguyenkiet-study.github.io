@@ -142,7 +142,8 @@ function mcq() {
   }
   h += '<div class="q" style="margin-top:16px"><div class="qt cap">' + esc(q.stem) + '</div><div class="opts">' + q.options.map(function (o, i) {
     var cls = fb ? (i === fb.key ? ' right' : (i === fb.choice ? ' wrong' : '')) : '';
-    return '<button class="opt' + cls + '" data-action="pr-pick" data-o="' + i + '" aria-pressed="' + (!fb && P.sel === i) + '"' + (fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o) + '</span></button>';
+    var b = '<button class="opt' + cls + '" data-action="pr-pick" data-o="' + i + '" aria-pressed="' + (!fb && P.sel === i) + '"' + (fb ? ' disabled' : '') + '><span class="k">' + 'ABCD'[i] + '</span><span>' + esc(o) + '</span></button>';
+    return fb ? K.optSave(b, o, { q: q.stem, ok: i === fb.key }) : b;
   }).join('') + '</div></div>';
   if (fb) {
     if (listening) h += '<div class="passage mt cap"><b>Script:</b> ' + esc(q.audioText) + '</div><div class="tiny muted" style="margin-top:8px">Select a word or phrase to save it for Words.</div>';
